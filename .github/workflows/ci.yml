@@ -72,6 +72,8 @@ jobs:
         platform:
           - { name: "Ubuntu 24.04 x64", runner: ubuntu-24.04 }
           - { name: "Ubuntu 24.04 arm64", runner: ubuntu-24.04-arm }
+          - { name: "Ubuntu 22.04 x64", runner: ubuntu-22.04 }
+          - { name: "Ubuntu 22.04 arm64", runner: ubuntu-22.04-arm }
           - { name: "macOS arm64", runner: macos-latest }
           - { name: "macOS x64", runner: macos-15-intel }
           - { name: "Windows x64", runner: windows-2022 }
@@ -157,55 +159,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
-  test-ubuntu2004:
-    # The oldest image of the BCR presubmit. GitHub has no such runner, so the
-    # job runs in a container.
-    name: Ubuntu 20.04 ${{ matrix.arch.name }}, Bazel ${{ matrix.bazel }}
-    needs: render
-    runs-on: ${{ matrix.arch.runner }}
-    container: ubuntu:20.04
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        bazel: ["7.x", "8.x", "9.x"]
-        arch:
-          - { name: "x64", runner: ubuntu-24.04, bazelisk: amd64 }
-          - { name: "arm64", runner: ubuntu-24.04-arm, bazelisk: arm64 }
-    env:
-      USE_BAZEL_VERSION: ${{ matrix.bazel }}
-    steps:
-      - name: Install a toolchain and bazelisk
-        run: |
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential ca-certificates curl git python3 unzip zip
-          curl -fsSL -o /usr/local/bin/bazel \
-            "https://github.com/bazelbuild/bazelisk/releases/download/v1.29.0/bazelisk-linux-${{ matrix.arch.bazelisk }}"
-          chmod +x /usr/local/bin/bazel
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rendered
-          path: rendered
-      - name: Build and test through the rendered registry
-        shell: bash
-        working-directory: rendered/consumers/default
-        run: |
-          registry="file://$(cd ../../registry && pwd)"
-          startup=""
-          bazel $startup version
-          flags=(--registry="$registry" --registry=https://bcr.bazel.build)
-          # A download can fail for a moment, and one such failure in one of many
-          # jobs would make the gate red. Bazel gets its dependencies in the
-          # loading and analysis phases, so try those again before the tests.
-          for attempt in 1 2 3; do
-            bazel $startup build --nobuild "${flags[@]}" "@${{ needs.render.outputs.module }}//..." && break
-            [[ $attempt == 3 ]] && exit 1
-            sleep $((attempt * 20))
-          done
-          bazel $startup test --verbose_failures --test_output=errors "${flags[@]}" \
-            "@${{ needs.render.outputs.module }}//..."
-
   module-checks:
     # Checks that are specific to this module. See tools/module/.
     name: pkgconf checks
@@ -263,7 +216,7 @@ jobs:
     # The one required check. It fails if a job before it did not pass.
     name: Gate
     if: always()
-    needs: [render, test, test-ubuntu2004, module-checks, permalinks]
+    needs: [render, test, module-checks, permalinks]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
